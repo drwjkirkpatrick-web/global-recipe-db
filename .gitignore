@@ -1,0 +1,28 @@
+# Database files
+recipes.db
+*.db.bak-*
+
+# Raw data
+data/
+raw_data/
+*.sqlite
+*.sqlite3
+
+# Exports
+exports/
+*.csv
+*.json
+
+# PDF outputs
+*.pdf
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+
+# System
+.DS_Store
+*.swp
+*.swo
