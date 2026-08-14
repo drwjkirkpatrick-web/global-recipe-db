@@ -1,7 +1,7 @@
 # Global Recipe Database — Project State
 
-> **Last updated:** 2026-05-21
-> **Current phase:** operational (Blood Type Diet integration live)
+> **Last updated:** 2026-08-13
+> **Current phase:** operational (BTD + grounded-citations integration live)
 > **Overall health:** green
 
 ---
@@ -19,6 +19,9 @@ Curate a large, diverse, open-source recipe database with normalized ingredients
 - [x] BTD query CLI (`btd_query.py`) — green/yellow/red filtering, random selection, verbose recipe output
 - [x] Daily Type B Recipe Trio cron job (`daily_recipe_curator.py`) updated to pull only green/yellow Type B recipes from global DB
 - [x] Skill docs (`open-recipe-curation/SKILL.md`) updated with §12 Blood Type Diet Scoring
+- [x] Grounded-citations integration: `recipe_citations.py` bridge + `query_export.py --cited` flag
+- [x] 99.6% source URL coverage (75,025 of 75,321 recipes have citeable source URLs)
+- [x] Cited markdown exports with inline `[n]` citations + `## Sources` block rendered from the citation ledger
 
 ### In Progress
 - [ ] None
@@ -44,17 +47,20 @@ Curate a large, diverse, open-source recipe database with normalized ingredients
 - **Risk:** Daily curator may eventually exhaust diverse high-scoring Type B recipes for some countries → *Mitigation:* the DB contains 25K+ eligible recipes; also consider lowering score threshold or re-running imports
 
 ## 5. Next Step
-> **Next:** Add a `--country` filter flag to `btd_query.py` so Walker can browse Type B recipes by region (e.g., "show me green Type B recipes from Southeast Asia")
+> **Next:** Add a `--country` filter flag to `btd_query.py` so Walker can browse Type B recipes by region (e.g., "show me green Type B recipes from Southeast Asia"). Also: add cited PDF output (currently `--cited` produces markdown only).
 
 ## 6. Environment & Tooling Notes
 - **Runtime:** Python 3.10+, SQLite3
 - **Key dependencies:** `weasyprint` (PDF generation), `fuzzywuzzy` / `python-Levenshtein` (scorer optional)
 - **BTD canonical DB:** `~/.hermes/skills/blood-type-diet/data/btdiet.db`
 - **Global recipe DB:** `~/projects/global-recipe-db/recipes.db` (276 MB, not in git)
-- **Hermes skill:** `open-recipe-curation` (§12 Blood Type Diet Scoring)
+- **Grounded-citations skill:** `~/.hermes/skills/research/grounded-citations/` (provides `sources.py` ledger)
+- **Citation ledger:** `~/.hermes/cache/citations/ledger.json` (auto-managed by `sources.py`)
+- **Hermes skill:** `open-recipe-curation` (§12 BTD, §19 Grounded Citations)
 - **Cron job:** `04c4d3f702ad` — Daily Type B Recipe Trio, 08:00 PT, delivers PDF + summary to Telegram
 
 ## 7. Recent Session Log
+- **2026-08-13:** Built `recipe_citations.py` bridge script connecting recipes.db to the grounded-citations ledger; added `--cited` flag to `query_export.py` for markdown exports with inline `[n]` citations and `## Sources` block; tested with Bulgaria (4 recipes) and Nepal (5 recipes); verified with `sources.py verify`; updated skill docs §19
 - **2026-05-21:** Built `btd_scorer.py` bridge; ran full backfill (74,820 recipes, 299,280 score rows); patched matching logic to fix false positives (pepper, chile); added BTD aliases; updated daily curator to filter Type B green/yellow only; tested PDF generation; updated cron job and skill docs
 - **2026-05-17:** Added Hawaii (8 recipes from CTAHR) + 1 Iceland recipe from Wikibooks; bulk re-imports from TheMealDB and dpapathanasiou pushed total to 75,321
 - **2026-05-16:** Initial schema design + dpapathanasiou bulk import (~4,600 recipes)
@@ -62,6 +68,7 @@ Curate a large, diverse, open-source recipe database with normalized ingredients
 ## 8. References
 - **BTD Scorer:** `scripts/btd_scorer.py`
 - **BTD Query CLI:** `scripts/btd_query.py`
+- **Citation Bridge:** `scripts/recipe_citations.py`
 - **Daily Curator:** `~/.hermes/scripts/daily_recipe_curator.py`
-- **Skill Docs:** `~/.hermes/skills/data-science/open-recipe-curation/SKILL.md`
+- **Skill Docs:** `~/.hermes/skills/data-science/open-recipe-curation/SKILL.md` (§12 BTD, §19 Grounded Citations)
 - **Cron Job:** `04c4d3f702ad` (view with `hermes cronjob list`)

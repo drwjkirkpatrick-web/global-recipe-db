@@ -32,6 +32,7 @@ import argparse
 import csv
 import json
 import os
+import re
 import sqlite3
 import sys
 from pathlib import Path
@@ -234,6 +235,131 @@ def export_json(rows, country_name):
     with open(out, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2, ensure_ascii=False)
     print(f"JSON exported: {out} ({len(rows)} recipes)")
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Citation support (grounded-citations integration)
+# ---------------------------------------------------------------------------
+
+def load_citation_map(map_path):
+    """Load a {recipe_id_str: citation_id_int} mapping from recipe_citations.py output."""
+    if not map_path or not os.path.exists(map_path):
+        return {}
+    with open(map_path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    return data.get("mapping", {})
+
+
+def render_sources_block(citation_map, ledger_path=None):
+    """Render a '## Sources' block from the citation ledger using sources.py.
+    
+    Falls back to manual rendering if sources.py is not available.
+    """
+    sources_py = os.path.expanduser(
+        os.environ.get("GROUNDED_CITATIONS_SOURCES_PY",
+                       "~/.hermes/skills/research/grounded-citations/scripts/sources.py")
+    )
+    
+    # Get the unique citation IDs used in this export
+    cited_ids = sorted(set(citation_map.values()))
+    if not cited_ids:
+        return ""
+    
+    # Try sources.py render --only <ids>
+    if os.path.exists(sources_py):
+        only_arg = ",".join(str(i) for i in cited_ids)
+        try:
+            import subprocess
+            result = subprocess.run(
+                [sys.executable, sources_py, "render", "--style", "markdown", "--only", only_arg],
+                capture_output=True, text=True, timeout=10
+            )
+            if result.returncode == 0 and result.stdout.strip():
+                return result.stdout.strip()
+        except Exception:
+            pass  # Fall through to manual rendering
+    
+    # Manual fallback: we can't get URLs without the ledger, so just note the IDs
+    lines = ["## Sources", ""]
+    for cid in cited_ids:
+        lines.append(f"[{cid}] (see citation ledger)")
+    return "\n".join(lines)
+
+
+def make_cited_markdown_book(rows, country_name, shopping_list, citation_map):
+    """Generate a markdown recipe book with inline [n] citations and a Sources block.
+
+    Each recipe title is followed by its source citation [n] from the citation_map.
+    The book ends with a Sources block rendered from the grounded-citations ledger.
+    Recipes without a citation get an [unverified] marker noting no source URL.
+    """
+    Path(EXPORT_DIR).mkdir(parents=True, exist_ok=True)
+    safe = country_name.replace(" ", "_").replace(",", "")
+    out = os.path.join(EXPORT_DIR, f"{safe}_recipe_book_cited.md")
+
+    lines = []
+    lines.append(f"# Recipes from {country_name}")
+    lines.append("")
+    lines.append(f"*{len(rows)} recipes — with grounded source citations*")
+    lines.append("")
+    lines.append("---")
+    lines.append("")
+
+    for r in rows:
+        rid = str(r["id"])
+        cite_marker = ""
+        if rid in citation_map:
+            cite_marker = f"[{citation_map[rid]}]"
+        else:
+            cite_marker = "[unverified]"
+
+        lines.append(f"## {r['title']} {cite_marker}")
+        lines.append("")
+        if r["name"]:
+            lines.append(f"**Origin:** {r['name']}")
+            lines.append("")
+        if r["source_url"]:
+            lines.append(f"**Source URL:** {r['source_url']}")
+            lines.append("")
+
+        # Ingredients
+        lines.append("### Ingredients")
+        ings = json.loads(r["ingredients_raw"]) if r["ingredients_raw"] else []
+        for ing in ings:
+            lines.append(f"- {ing}")
+        lines.append("")
+
+        # Instructions
+        lines.append("### Instructions")
+        if r["instructions"]:
+            steps = [s.strip() for s in r["instructions"].split("\n\n") if s.strip()]
+            for i, step in enumerate(steps, 1):
+                lines.append(f"{i}. {step}")
+        else:
+            lines.append("*(no instructions)*")
+        lines.append("")
+        lines.append("---")
+        lines.append("")
+
+    # Shopping list appendix
+    lines.append("# Shopping List")
+    lines.append("")
+    lines.append("*All ingredients across this book, deduplicated and alphabetized:*")
+    lines.append("")
+    for item in shopping_list:
+        lines.append(f"- {item['name']}")
+    lines.append("")
+
+    # Sources block from the citation ledger
+    sources_block = render_sources_block(citation_map)
+    if sources_block:
+        lines.append(sources_block)
+        lines.append("")
+
+    with open(out, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines))
+    print(f"Cited markdown book exported: {out}")
     return out
 
 
@@ -442,6 +568,11 @@ def main():
     parser.add_argument("--pdf-book", metavar="COUNTRY", help="Generate PDF recipe book (fallback: markdown)")
     parser.add_argument("--limit", type=int, default=50, help="Max results (default 50, 0 = unlimited)")
     parser.add_argument("--db", default=DB_PATH, help="Path to SQLite database")
+    parser.add_argument("--cited", action="store_true",
+                        help="Generate a cited markdown book with inline [n] citations and a Sources block")
+    parser.add_argument("--citation-map", metavar="PATH",
+                        help="Path to a recipe_citations.py JSON mapping file. "
+                             "If omitted with --cited, auto-generates one for the target country.")
     args = parser.parse_args()
 
     db_path = args.db
@@ -552,7 +683,32 @@ def main():
             if item["name"] not in seen:
                 seen.add(item["name"])
                 deduped.append(item)
-        make_pdf_book(rows, target_country, deduped)
+        
+        if args.cited:
+            # Load or generate citation mapping
+            if args.citation_map:
+                citation_map = load_citation_map(args.citation_map)
+                print(f"Loaded {len(citation_map)} citation mappings from {args.citation_map}")
+            else:
+                # Auto-generate citation map for this country
+                import subprocess as _subproc
+                script_dir = os.path.dirname(os.path.abspath(__file__))
+                map_path = os.path.join(EXPORT_DIR, f"{target_country.replace(' ', '_')}_citations.json")
+                print(f"Auto-generating citation map for '{target_country}'...")
+                rc = _subproc.run(
+                    [sys.executable, os.path.join(script_dir, "recipe_citations.py"),
+                     "--country", target_country, "-o", map_path, "--db", db_path],
+                    capture_output=True, text=True
+                )
+                if rc.returncode != 0:
+                    print(f"WARNING: recipe_citations.py failed: {rc.stderr}", file=sys.stderr)
+                citation_map = load_citation_map(map_path)
+                print(f"Loaded {len(citation_map)} citation mappings")
+            
+            # Generate cited markdown book
+            make_cited_markdown_book(rows, target_country, deduped, citation_map)
+        else:
+            make_pdf_book(rows, target_country, deduped)
         conn.close()
         return
 
