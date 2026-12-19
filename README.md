@@ -1,21 +1,31 @@
 # Global Recipe Database
 
-An open-source recipe database with **75,321 recipes** spanning **137 countries**, normalized ingredients, Blood Type Diet compatibility scoring, and grounded source citations for every recipe.
+An open-source recipe database with **2,828,602 recipes** spanning **137 countries**, normalized ingredients, food.com ratings backfill (489,698 rated recipes), Blood Type Diet compatibility scoring, and grounded source citations for every recipe.
 
 ## What's Inside
 
 | Feature | Details |
 |---------|---------|
-| Recipes | 75,321 from 10 open sources |
-| Country coverage | 137 of 199 seeded countries |
-| Source URL coverage | 99.6% (75,025 recipes cite their original URL) |
-| BTD scoring | 301,281 scores across all 4 blood types × all recipes |
+| Recipes | 2,828,602 from 17 recipe sources (75,321 pre-2026-12 + 2,753,281 from the Kaggle bulk import) |
+| Country coverage | 137 of 200 seeded countries |
+| Source URL coverage | 97.4% (2,754,928 recipes cite their original URL) |
+| Ratings | 489,698 recipes carry food.com ratings (avg 4.63) + review counts, backfilled from [irkaal/foodcom-recipes-and-reviews](https://www.kaggle.com/datasets/irkaal/foodcom-recipes-and-reviews) |
+| BTD scoring | 301,281 scores (legacy 75K subset — backfill pending for new Kaggle recipes) |
 | Citations | Inline `[n]` citations + `## Sources` block via [grounded-citations](https://github.com/drwjkirkpatrick-web) skill |
 
 ## Data Sources
 
 | Source | Recipes | License |
 |--------|---------|---------|
+| [RecipeNLG (Kaggle)](https://www.kaggle.com/datasets/paultimothymooney/recipenlg) | 2,231,142 | Research use (derived from Food.com) |
+| [Food.com Recipes (Kaggle)](https://www.kaggle.com/datasets/shuyangli94/food-com-recipes-and-user-interactions) | 231,623 | Public / scraped (Food.com) |
+| [Recipe Dataset over 2M (Kaggle)](https://www.kaggle.com/datasets/wilmerarltstrmberg/recipe-dataset-over-2m) | 201,953 | Unknown |
+| [Recipe Ingredients Dataset (Kaggle)](https://www.kaggle.com/datasets/kaggle/recipe-ingredients-dataset) | 39,774 | Unknown |
+| [Epicurious Recipes w/ Ratings (Kaggle)](https://www.kaggle.com/datasets/hugodarwood/epirecipes) | 20,109 | Unknown |
+| [Indonesian Food Recipes (Kaggle)](https://www.kaggle.com/datasets/canggih/indonesian-food-recipes) | 14,992 | Unknown |
+| [Food Ingredients & Recipes w/Images (Kaggle)](https://www.kaggle.com/datasets/pes12017000148/food-ingredients-and-recipe-dataset-with-images) | 13,495 | Unknown |
+| [German Recipes Dataset (Kaggle)](https://www.kaggle.com/datasets/sterby/german-recipes-dataset) | 193 | Unknown |
+| [Food.com Ratings — irkaal (Kaggle)](https://www.kaggle.com/datasets/irkaal/foodcom-recipes-and-reviews) | 0 new recipes — 489,698 ratings backfilled | CC0-1.0 |
 | [dpapathanasiou/recipes](https://github.com/dpapathanasiou/recipes) | 73,284 | MIT |
 | [world-wide-dishes](https://github.com/shawngraham/world-wide-dishes) | 750 | Unknown / CC |
 | [blood-type-diet](https://github.com/drwjkirkpatrick-web) internal DB | 674 | — |
@@ -26,12 +36,79 @@ An open-source recipe database with **75,321 recipes** spanning **137 countries*
 | [Hawaiʻi Nutrition Center](https://nutritioncenter.ctahr.hawaii.edu) | 8 | — |
 | Photo imports | 1 | — |
 
+## Kaggle Datasets — Acquisition & Import
+
+**One-time setup**
+
+```bash
+pip install --user kaggle          # CLI lands at ~/.local/bin/kaggle
+# API token: kaggle.com → Settings → Create New Token
+mkdir -p ~/.kaggle && mv ~/Downloads/kaggle.json ~/.kaggle/
+chmod 600 ~/.kaggle/kaggle.json
+```
+
+**Per dataset**
+
+1. **List before downloading.** `kaggle datasets files OWNER/SLUG` shows exact
+   file names + byte sizes — fetch the smallest format that has the needed
+   columns (recipes.parquet was 178 MB vs a 704 MB CSV for the same rows).
+2. **Download single files with `-f`** into `raw_data/kaggle/OWNER_SLUG`
+   (slash → underscore: the import adapters resolve that dirname exactly):
+   ```bash
+   kaggle datasets download -d OWNER/SLUG -f FILE -p raw_data/kaggle/OWNER_SLUG --unzip
+   ```
+   ⚠️ Single-file downloads arrive **wrapped in a zip regardless of extension**,
+   and `--unzip` can leave the wrapper in place, named exactly like the file
+   you wanted. After every download run `file <name>` — if it reports "Zip
+   archive", extract with Python `zipfile` (`testzip()` first) and delete the
+   wrapper. A "corrupt" download whose extracted size is *larger* than the
+   listed size is this wrapper trap, not truncation.
+3. **Back up the DB before any bulk write** (~3.5 GB, ~15 s) — Python's
+   sqlite3 backup API, never a bare file copy while WAL is active:
+   ```bash
+   /usr/bin/python3.10 - <<'PY'
+   import datetime, os, sqlite3
+   db = os.path.expanduser('~/projects/global-recipe-db/recipes.db')
+   src, dst = sqlite3.connect(db), sqlite3.connect(
+       db + '.bak-' + datetime.date.today().strftime('%Y%m%d'))
+   src.backup(dst); src.close(); dst.close()
+   PY
+   ```
+4. **Import: dry-run → limit → full.** `import_kaggle.py` streams the source
+   (never loads multi-GB files whole), writes ~50K batches in one transaction
+   per batch, dedupes on normalized `source_url`, and logs every run to
+   `import_logs` + `data_sources`:
+   ```bash
+   /usr/bin/python3.10 import_kaggle.py recipenlg --dry-run     # 3 parsed samples, writes nothing
+   /usr/bin/python3.10 import_kaggle.py recipenlg --limit 5000  # capped run
+   /usr/bin/python3.10 import_kaggle.py recipenlg               # full import
+   ```
+   Adapters: `recipenlg`, `over2m`, `foodcom`, `foodimg`, `recipe_ingredients`,
+   `epicurious`, `german`, `indonesian`.
+5. **Verify before reporting.** Read back the new `import_logs` /
+   `data_sources` rows and re-run a sample query — the logs carry
+   imported/deduped/skipped counts (e.g. the over-2m run: 201,953 imported,
+   2,029,188 deduped against RecipeNLG URLs; the full 2026-12 bulk import
+   landed 2,753,281 Kaggle recipes).
+
+**Ratings backfill** — adds `rating` + `rating_count` onto existing food.com
+recipes by the trailing recipe id in `source_url` (`.../beef-pinwheels-128775`
+→ 128775); idempotent, never creates rows:
+
+```bash
+kaggle datasets download -d irkaal/foodcom-recipes-and-reviews \
+    -f recipes.parquet -p raw_data/kaggle/irkaal_foodcom-recipes-and-reviews
+/usr/bin/python3.10 scripts/backfill_ratings.py --dry-run
+/usr/bin/python3.10 scripts/backfill_ratings.py   # 489,698 rated, 241,557 not in dataset
+```
+
 ## Scripts
 
 ### Importers
 
 | Script | Description |
 |--------|-------------|
+| `import_kaggle.py` | Bulk Kaggle importer — 8 adapters (recipenlg, over2m, foodcom, foodimg, recipe_ingredients, epicurious, german, indonesian) with URL-based dedupe |
 | `import_dpapathanasiou_bulk.py` | Bulk importer for ~73K untagged recipes with keyword-based country inference + USA fallback |
 | `import_dpapathanasiou.py` | Original single-batch importer for dpapathanasiou/recipes |
 | `import_wikibooks.py` | Full Wikibooks Cookbook scraper with recipe extraction |
@@ -41,6 +118,7 @@ An open-source recipe database with **75,321 recipes** spanning **137 countries*
 | `import_themealdb.py` | Single-area TheMealDB importer |
 | `import_blood_type_diet.py` | Imports recipes from the BTD internal database |
 | `photo_to_recipe.py` | Photo-to-recipe OCR pipeline (pytesseract / easyocr / OpenAI Vision) |
+| `scripts/backfill_ratings.py` | Ratings backfill — `rating` + `rating_count` from the irkaal foodcom-recipes-and-reviews Kaggle parquet onto existing food.com recipes (489,698 rated; idempotent, never creates rows; requires `pyarrow`) |
 
 ### Scoring & Queries
 
@@ -60,7 +138,7 @@ An open-source recipe database with **75,321 recipes** spanning **137 countries*
 git clone https://github.com/drwjkirkpatrick-web/global-recipe-db.git
 cd global-recipe-db
 
-# The database is NOT in git (276 MB). Rebuild from sources or request a copy.
+# The database is NOT in git (~3.5 GB). Rebuild from sources or request a copy.
 # See WORKFLOW.md for the full rebuild pipeline.
 
 # Query recipes by country
@@ -123,7 +201,7 @@ python3 scripts/btd_query.py --bt B --verdict green --limit 10
 
 ```
 countries              199 sovereign states with ISO codes + cuisine keywords
-recipes                title, instructions, ingredients_raw (JSON), source_url, license, cuisine_tag
+recipes                title, instructions, ingredients_raw (JSON), source_url, license, cuisine_tag, rating, rating_count
 ingredients            normalized ingredient names
 recipe_ingredients     junction table with quantity/unit/raw_text
 data_sources           provenance tracking (name, url, license, total_records)
