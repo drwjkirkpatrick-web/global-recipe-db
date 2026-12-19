@@ -1,5 +1,12 @@
 # Global Recipe Database
 
+[![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+![recipes](https://img.shields.io/badge/recipes-2%2C828%2C602-1565c0)
+![countries](https://img.shields.io/badge/countries-137%20of%20200-2f86d6)
+![sources](https://img.shields.io/badge/sources-17%20recipe%20sources-2f86d6)
+![food.com ratings](https://img.shields.io/badge/food.com%20ratings-489%2C698%20rated-7fb4e3)
+![BTD](https://img.shields.io/badge/BTD%20scores-301%2C281-7fb4e3)
+
 An open-source recipe database with **2,828,602 recipes** spanning **137 countries**, normalized ingredients, food.com ratings backfill (489,698 rated recipes), Blood Type Diet compatibility scoring, and grounded source citations for every recipe.
 
 ## What's Inside
