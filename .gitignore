@@ -1,5 +1,7 @@
 # Database files
 recipes.db
+recipes.db-shm
+recipes.db-wal
 *.db.bak-*
 
 # Raw data
